@@ -269,8 +269,8 @@ function profileResponse(f: { time: number; objHash: number; service: number; tx
 }
 
 // Builds one profile blob exercising every step type parseProfileSteps()
-// understands, plus a trailing unhandled step type to hit the early-return
-// (`default: return steps;`) branch.
+// understands, in the field order of scouter.lang.step.*#write(), plus a
+// trailing unhandled step type to hit the UNKNOWN early-return branch.
 function buildFullProfileBlob(): Buffer {
   const d = new DataOutputX();
 
@@ -279,11 +279,11 @@ function buildFullProfileBlob(): Buffer {
   d.writeDecimal(0); d.writeDecimal(1); d.writeDecimal(100); d.writeDecimal(10);
   d.writeDecimal(111); d.writeDecimal(50); d.writeDecimal(5);
 
-  // METHOD2 (extra trailing text)
+  // METHOD2 (extra trailing error decimal)
   d.writeByte(StepEnum.METHOD2);
   d.writeDecimal(0); d.writeDecimal(2); d.writeDecimal(101); d.writeDecimal(11);
   d.writeDecimal(222); d.writeDecimal(60); d.writeDecimal(6);
-  d.writeText("extra-info");
+  d.writeDecimal(42);
 
   // SQL
   d.writeByte(StepEnum.SQL);
@@ -332,17 +332,55 @@ function buildFullProfileBlob(): Buffer {
   d.writeByte(1);
   d.writeText("10.0.0.5:8080");
 
-  // APICALL2 (extra decimal + text)
+  // APICALL2 (extra async byte)
   d.writeByte(StepEnum.APICALL2);
   d.writeDecimal(2); d.writeDecimal(10); d.writeDecimal(109); d.writeDecimal(19);
   d.writeDecimal(777890); d.writeDecimal(779); d.writeDecimal(22); d.writeDecimal(4); d.writeDecimal(0);
   d.writeByte(0);
-  d.writeDecimal(0);
-  d.writeText("");
+  d.writeByte(1);
 
-  // Unhandled step type -> triggers `default: return steps;`
+  // PARAMETERIZED_MESSAGE
+  d.writeByte(StepEnum.PARAMETERIZED_MESSAGE);
+  d.writeDecimal(0); d.writeDecimal(11); d.writeDecimal(110); d.writeDecimal(0);
+  d.writeDecimal(888); d.writeDecimal(3); d.writeDecimal(1);
+  d.writeText("a\u0003b\u0003");
+
+  // DISPATCH (opt=1 with address)
+  d.writeByte(StepEnum.DISPATCH);
+  d.writeDecimal(0); d.writeDecimal(12); d.writeDecimal(111); d.writeDecimal(0);
+  d.writeDecimal(5001); d.writeDecimal(901); d.writeDecimal(4); d.writeDecimal(0); d.writeDecimal(0);
+  d.writeByte(1);
+  d.writeText("svc-b");
+
+  // THREAD_SUBMIT
+  d.writeByte(StepEnum.THREAD_SUBMIT);
+  d.writeDecimal(0); d.writeDecimal(13); d.writeDecimal(112); d.writeDecimal(0);
+  d.writeDecimal(5002); d.writeDecimal(902); d.writeDecimal(5); d.writeDecimal(0); d.writeDecimal(0);
+
+  // THREAD_CALL_POSSIBLE
+  d.writeByte(StepEnum.THREAD_CALL_POSSIBLE);
+  d.writeDecimal(0); d.writeDecimal(14); d.writeDecimal(113); d.writeDecimal(0);
+  d.writeDecimal(5003); d.writeDecimal(903); d.writeDecimal(0);
+  d.writeByte(1);
+
+  // SOCKET
   d.writeByte(StepEnum.SOCKET);
-  d.writeDecimal(0); d.writeDecimal(11); d.writeDecimal(110); d.writeDecimal(20);
+  d.writeDecimal(0); d.writeDecimal(15); d.writeDecimal(114); d.writeDecimal(0);
+  d.writeBlob(Buffer.from([10, 0, 0, 7]));
+  d.writeDecimal(8123); d.writeDecimal(2); d.writeDecimal(0);
+
+  // DUMP
+  d.writeByte(StepEnum.DUMP);
+  d.writeDecimal(0); d.writeDecimal(16); d.writeDecimal(3000); d.writeDecimal(0);
+  d.writeShort(2); d.writeInt(1111); d.writeInt(2222);
+  d.writeLong(77n);
+  d.writeText("http-nio-8080-exec-4"); d.writeText("RUNNABLE");
+  d.writeLong(0n);
+  d.writeText(""); d.writeText("");
+
+  // Unhandled step type -> UNKNOWN marker, parsing stops
+  d.writeByte(StepEnum.CONTROL);
+  d.writeDecimal(0); d.writeDecimal(17); d.writeDecimal(115); d.writeDecimal(0);
 
   return d.toBuffer();
 }
@@ -713,7 +751,7 @@ describe("TcpClient - XLog methods", () => {
 });
 
 describe("TcpClient - getProfileData", () => {
-  it("parses every profile step type and stops at the first unrecognized one", async () => {
+  it("parses every profile step type and marks the first unrecognized one", async () => {
     const client = newClient();
     const result = await invoke(
       () => client.getProfileData("20260719", "123"),
@@ -722,10 +760,10 @@ describe("TcpClient - getProfileData", () => {
         profileResponse({ time: 1, objHash: 1, service: 1, txid: 123n, profile: buildFullProfileBlob() }),
       ],
     );
-    expect(result).toHaveLength(10);
+    expect(result).toHaveLength(17);
     const steps = result as Array<Record<string, unknown>>;
     expect(steps[0]).toMatchObject({ stepType: "METHOD", hash: 111, elapsed: 50, cputime: 5 });
-    expect(steps[1]).toMatchObject({ stepType: "METHOD", hash: 222, elapsed: 60, cputime: 6 });
+    expect(steps[1]).toMatchObject({ stepType: "METHOD", hash: 222, elapsed: 60, cputime: 6, error: 42 });
     expect(steps[2]).toMatchObject({ stepType: "SQL", hash: 333, param: "select 1", error: 0 });
     expect(steps[3]).toMatchObject({ stepType: "SQL", hash: 444, param: "select 2", error: 1 });
     expect(steps[4]).toMatchObject({ stepType: "SQL", hash: 555, param: "update t set x=1", error: 0 });
@@ -733,7 +771,14 @@ describe("TcpClient - getProfileData", () => {
     expect(steps[6]).toMatchObject({ stepType: "HASHED_MESSAGE", hash: 666, elapsed: 1, value: 999 });
     expect(steps[7]).toMatchObject({ stepType: "APICALL", txid: 777888, address: "" });
     expect(steps[8]).toMatchObject({ stepType: "APICALL", txid: 777889, address: "10.0.0.5:8080" });
-    expect(steps[9]).toMatchObject({ stepType: "APICALL", txid: 777890, address: "" });
+    expect(steps[9]).toMatchObject({ stepType: "APICALL", txid: 777890, address: "", async: 1 });
+    expect(steps[10]).toMatchObject({ stepType: "PARAMETERIZED_MESSAGE", hash: 888, elapsed: 3, level: 1, paramString: "a\u0003b\u0003" });
+    expect(steps[11]).toMatchObject({ stepType: "DISPATCH", txid: 5001, hash: 901, address: "svc-b" });
+    expect(steps[12]).toMatchObject({ stepType: "THREAD_SUBMIT", txid: 5002, hash: 902, elapsed: 5 });
+    expect(steps[13]).toMatchObject({ stepType: "THREAD_CALL_POSSIBLE", txid: 5003, hash: 903, threaded: 1 });
+    expect(steps[14]).toMatchObject({ stepType: "SOCKET", address: "10.0.0.7", port: 8123, elapsed: 2 });
+    expect(steps[15]).toMatchObject({ stepType: "DUMP", start_time: 3000, stacks: [1111, 2222], threadId: "77", threadName: "http-nio-8080-exec-4", threadState: "RUNNABLE" });
+    expect(steps[16]).toMatchObject({ stepType: "UNKNOWN", rawStepType: StepEnum.CONTROL, unparsedBytes: 0 });
   });
 
   it("returns [] when there is no profile pack in the response", async () => {
