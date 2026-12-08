@@ -19,6 +19,19 @@ export function register(server: McpServer) {
   }, handler);
 }
 
+// Number of top stack frames resolved for each DUMP (thread dump) step.
+const DUMP_STACK_LINES = 10;
+
+// ParameterizedMessageStep keeps a String.format() pattern (hmsg text) and
+// ETX(0x03)-delimited arguments.
+function formatParameterizedMessage(format: string, paramString: string): string {
+  const args = paramString.split("\u0003");
+  if (args.length && args[args.length - 1] === "") args.pop();
+  if (!format.includes("%")) return args.length ? `${format} ${args.join(" | ")}` : format;
+  let i = 0;
+  return format.replace(/%s/g, () => args[i++] ?? "%s");
+}
+
 interface ProfileStep {
   stepType?: string;
   mainValue?: string;
@@ -45,15 +58,26 @@ async function handler({ txid, date, max_steps }: { txid: string; date?: string;
   const sqlHashes = steps.filter(s => s.stepType === "SQL").map(s => Number(s.hash) || 0);
   const methodHashes = steps.filter(s => s.stepType === "METHOD").map(s => Number(s.hash) || 0);
   const apicallHashes = steps.filter(s => s.stepType === "APICALL").map(s => Number(s.hash) || 0);
-  const hashedMsgHashes = steps.filter(s => s.stepType === "HASHED_MESSAGE").map(s => Number(s.hash) || 0);
+  const apicallLikeHashes = steps
+    .filter(s => s.stepType === "DISPATCH" || s.stepType === "THREAD_SUBMIT" || s.stepType === "THREAD_CALL_POSSIBLE")
+    .map(s => Number(s.hash) || 0);
+  const hashedMsgHashes = steps
+    .filter(s => s.stepType === "HASHED_MESSAGE" || s.stepType === "PARAMETERIZED_MESSAGE")
+    .map(s => Number(s.hash) || 0);
+  const stackHashes = steps
+    .filter(s => s.stepType === "DUMP")
+    .flatMap(s => ((s.stacks as number[] | undefined) ?? []).slice(0, DUMP_STACK_LINES));
 
-  const [serviceMap, errorMap, sqlMap, methodMap, apicallMap, hashedMsgMap] = await Promise.all([
+  // Profile text hashes live in their own text types: METHOD -> "method",
+  // HASHED_MESSAGE / PARAMETERIZED_MESSAGE -> "hmsg", DUMP frames -> "stackelem".
+  const [serviceMap, errorMap, sqlMap, methodMap, apicallMap, hashedMsgMap, stackMap] = await Promise.all([
     resolveHashes(serviceHash ? [serviceHash] : [], "service", d),
     resolveHashes(errorHash ? [errorHash] : [], "error", d),
     resolveHashes(sqlHashes, "sql", d),
-    resolveHashes(methodHashes, "service", d),
-    resolveHashes(apicallHashes, "apicall", d),
-    resolveHashes(hashedMsgHashes, "service", d),
+    resolveHashes(methodHashes, "method", d),
+    resolveHashes([...apicallHashes, ...apicallLikeHashes], "apicall", d),
+    resolveHashes(hashedMsgHashes, "hmsg", d),
+    resolveHashes(stackHashes, "stackelem", d),
   ]);
 
   const resolvedTx = tx ? compactXLog({
@@ -67,19 +91,25 @@ async function handler({ txid, date, max_steps }: { txid: string; date?: string;
   const flattenStep = (s: ProfileStep): Record<string, unknown> => {
     const inner = s.step && typeof s.step === "object" ? s.step as Record<string, unknown> : {};
     const stepTypeName = String(inner.stepTypeName ?? s.stepType ?? "");
-    const elapsed = Number(inner.elapsed ?? s.elapsed ?? 0);
-    const param = maskPii ? (inner.param !== undefined ? "[masked]" : undefined) : inner.param as string | undefined;
+    // HTTP mode nests step fields under `step`; TCP mode returns them flat.
+    const field = (k: string) => inner[k] ?? s[k];
+    const elapsed = Number(field("elapsed") ?? 0);
+    const rawParam = field("param") as string | undefined;
+    const param = maskPii ? (rawParam !== undefined ? "[masked]" : undefined) : rawParam;
     const result: Record<string, unknown> = {
       stepType: stepTypeName,
       mainValue: s.mainValue,
-      elapsed: elapsed || undefined,
-      index: inner.index ?? inner.order,
-      startTime: inner.start_time,
+      elapsed: elapsed > 0 ? elapsed : undefined,
+      index: field("index") ?? inner.order,
+      startTime: field("start_time"),
     };
     if (param !== undefined && param !== "") result.param = param;
-    if (inner.error && inner.error !== "0") result.error = inner.error;
-    if (inner.address) result.address = inner.address;
-    if (inner.txid) result.txid = inner.txid;
+    const error = field("error");
+    if (error && error !== "0") result.error = error;
+    const address = field("address");
+    if (address) result.address = address;
+    const stepTxid = field("txid");
+    if (stepTxid) result.txid = stepTxid;
     return result;
   };
 
@@ -91,6 +121,16 @@ async function handler({ txid, date, max_steps }: { txid: string; date?: string;
       case "METHOD": return { ...flat, name: resolveOrHash(hash, methodMap) };
       case "APICALL": return { ...flat, name: resolveOrHash(hash, apicallMap) };
       case "HASHED_MESSAGE": return { ...flat, text: resolveOrHash(hash, hashedMsgMap) };
+      case "PARAMETERIZED_MESSAGE":
+        return { ...flat, text: formatParameterizedMessage(resolveOrHash(hash, hashedMsgMap), String(s.paramString ?? "")) };
+      case "DISPATCH": case "THREAD_SUBMIT": case "THREAD_CALL_POSSIBLE":
+        return { ...flat, name: resolveOrHash(hash, apicallMap) };
+      case "SOCKET": return { ...flat, text: `${s.address}:${s.port}` };
+      case "DUMP": {
+        const frames = ((s.stacks as number[] | undefined) ?? []).slice(0, DUMP_STACK_LINES).map(h => resolveOrHash(h, stackMap));
+        return { ...flat, text: `${s.threadName} ${s.threadState}${s.lockName ? ` lock=${s.lockName}` : ""}`, stack: frames };
+      }
+      case "UNKNOWN": return { ...flat, text: `unparsed step type ${s.rawStepType}, ${s.unparsedBytes} bytes left` };
       default: return flat;
     }
   });

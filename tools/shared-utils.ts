@@ -41,7 +41,7 @@ export function buildResponse(output: Record<string, unknown>, warnings: string[
   return { content: [{ type: "text" as const, text: jsonStringify(output) }] };
 }
 
-export type TextType = "service" | "sql" | "error" | "apicall" | "desc" | "login" | "ip" | "ua";
+export type TextType = "service" | "sql" | "error" | "apicall" | "desc" | "login" | "ip" | "ua" | "method" | "hmsg" | "stackelem";
 
 export async function resolveHashes(
   hashes: number[],
