@@ -132,7 +132,7 @@ claude mcp add scouter -s user \
 | `get_system_overview` | 실시간 스냅샷 — TPS, 응답시간, CPU, 힙, 활성 서비스, 알림 |
 | `diagnose_performance` | 자동 다단계 진단, 심각도 순 결과 (CRITICAL/WARNING/INFO) |
 | `get_counter_trend` | 카운터 이력 조회 (TPS, ElapsedTime, CPU 등) |
-| `search_transactions` | 시간/서비스/IP/로그인 기준 느린/에러 트랜잭션 검색 |
+| `search_transactions` | 시간/서비스/IP/로그인/오브젝트 타입 기준 느린/에러 트랜잭션 검색, 최소 응답 시간 필터 |
 | `get_transaction_detail` | 전체 트랜잭션 프로필 — **실행 가능 SQL**, API 호출 추적 포함 |
 | `list_active_services` | 현재 실행 중인 요청과 스레드 상태 |
 

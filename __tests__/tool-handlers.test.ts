@@ -150,6 +150,70 @@ describe("search_transactions handler", () => {
     expect(output.returned).toBe(1);
   });
 
+  it("should resolve obj_type to alive object hashes and pass min_elapsed_ms/from_end to the collector", async () => {
+    const { client } = await import("../client/index.js");
+    const getXLogData = vi.mocked(client.getXLogData);
+    getXLogData.mockClear();
+    await handler({ obj_type: "tomcat", min_elapsed_ms: 3000, from_end: true }, {});
+    expect(getXLogData).toHaveBeenCalledTimes(1);
+    const [, , , hashes, options] = getXLogData.mock.calls[0];
+    expect(hashes).toBe("1,2");
+    expect(options).toEqual({ minElapsedMs: 3000, reverse: true });
+  });
+
+  it("should intersect obj_type with obj_hashes", async () => {
+    const { client } = await import("../client/index.js");
+    const getXLogData = vi.mocked(client.getXLogData);
+    getXLogData.mockClear();
+    await handler({ obj_type: "tomcat", obj_hashes: "2,3" }, {});
+    expect(getXLogData.mock.calls[0][3]).toBe("2");
+  });
+
+  it("should warn and return nothing for an unknown obj_type", async () => {
+    const { client } = await import("../client/index.js");
+    const getXLogData = vi.mocked(client.getXLogData);
+    getXLogData.mockClear();
+    const output = parseToolOutput(await handler({ obj_type: "nope" }, {})) as Record<string, unknown>;
+    expect(getXLogData).not.toHaveBeenCalled();
+    expect(output.totalFound).toBe(0);
+    expect((output.warnings as string[])[0]).toContain("nope");
+  });
+
+  it("should wrap service in wildcards and apply obj_hashes and min_elapsed_ms to search results", async () => {
+    const { client } = await import("../client/index.js");
+    const search = vi.mocked(client.searchXLogData);
+    search.mockClear();
+    search.mockResolvedValueOnce([
+      { txid: "a", elapsed: 5000, service: 123, objHash: 1 },
+      { txid: "b", elapsed: 500, service: 123, objHash: 1 },
+      { txid: "c", elapsed: 9000, service: 123, objHash: 2 },
+    ]);
+    const output = parseToolOutput(await handler({ service: "users", obj_hashes: "1", min_elapsed_ms: 1000 }, {})) as Record<string, unknown>;
+    const params = search.mock.calls[0][1] as Record<string, string>;
+    expect(params.service).toBe("*users*");
+    expect(params.objHash).toBe("1");
+    const txs = output.transactions as Array<Record<string, unknown>>;
+    expect(txs.map(t => t.txid)).toEqual(["a"]);
+  });
+
+  it("should keep an explicit service wildcard pattern as is", async () => {
+    const { client } = await import("../client/index.js");
+    const search = vi.mocked(client.searchXLogData);
+    search.mockClear();
+    await handler({ service: "/api/*/orders" }, {});
+    expect((search.mock.calls[0][1] as Record<string, string>).service).toBe("/api/*/orders");
+  });
+
+  it("should flag truncated when the collector returns 500 records", async () => {
+    const { client } = await import("../client/index.js");
+    vi.mocked(client.getXLogData).mockResolvedValueOnce(
+      Array.from({ length: 500 }, (_, i) => ({ txid: `t${i}`, elapsed: i, service: 123 })),
+    );
+    const output = parseToolOutput(await handler({}, {})) as Record<string, unknown>;
+    expect(output.truncated).toBe(true);
+    expect((output.warnings as string[]).some(w => w.includes("500"))).toBe(true);
+  });
+
   it("should resolve service names", async () => {
     const result = await handler({}, {});
     const output = parseToolOutput(result) as Record<string, unknown>;

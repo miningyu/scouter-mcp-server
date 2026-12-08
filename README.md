@@ -132,7 +132,7 @@ claude mcp add scouter -s user \
 | `get_system_overview` | Real-time snapshot — TPS, response time, CPU, heap, active services, alerts |
 | `diagnose_performance` | Automated multi-step diagnosis with severity-ranked findings |
 | `get_counter_trend` | Historical counter values (TPS, ElapsedTime, CPU, etc.) over time |
-| `search_transactions` | Find slow/error transactions by time range, service, IP, login |
+| `search_transactions` | Find slow/error transactions by time range, service, IP, login, object type, with a minimum elapsed filter |
 | `get_transaction_detail` | Full transaction profile with **executable SQL** and API call traces |
 | `list_active_services` | Currently running requests with thread state |
 
