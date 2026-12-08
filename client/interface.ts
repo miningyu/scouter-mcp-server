@@ -14,6 +14,16 @@ export class UnsupportedOperationError extends Error {
   }
 }
 
+/** Options for loading XLogs by time range (TRANX_LOAD_TIME_GROUP). */
+export interface XLogLoadOptions {
+  /** Return only transactions whose elapsed is greater than this (ms). Filtered by the collector. */
+  minElapsedMs?: number;
+  /** Read from the end of the range backwards instead of from the start. */
+  reverse?: boolean;
+  /** Stop after this many matching records (collector side). Defaults to 500. */
+  max?: number;
+}
+
 export interface ScouterClient {
   // --- Object ---
   getObjects(): Promise<ScouterObject[]>;
@@ -42,7 +52,7 @@ export interface ScouterClient {
   readAlertScriptingLog(loop: number, index: number): Promise<unknown>;
 
   // --- XLog / Transaction ---
-  getXLogData(date: string, startMillis: number, endMillis: number, objHashes: string): Promise<unknown[]>;
+  getXLogData(date: string, startMillis: number, endMillis: number, objHashes: string, options?: XLogLoadOptions): Promise<unknown[]>;
   searchXLogData(date: string, params: Record<string, string>): Promise<unknown>;
   getXLogDetail(date: string, txid: string): Promise<unknown>;
   getXLogsByGxid(date: string, gxid: string): Promise<unknown>;

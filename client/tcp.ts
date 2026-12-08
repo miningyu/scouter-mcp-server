@@ -3,7 +3,7 @@ import { RequestCmd, StepEnum } from "../protocol/constants.js";
 import { DataInputX } from "../protocol/data-input.js";
 import type { Pack, MapPack, XLogPack, AlertPack, ObjectPack } from "../protocol/packs.js";
 import type { SValue } from "../protocol/values.js";
-import { UnsupportedOperationError, type ScouterClient, type ScouterObject } from "./interface.js";
+import { UnsupportedOperationError, type ScouterClient, type ScouterObject, type XLogLoadOptions } from "./interface.js";
 
 function unsupported(method: string): never {
   throw new UnsupportedOperationError(method);
@@ -148,11 +148,16 @@ export class TcpClient implements ScouterClient {
     return { alerts };
   }
 
-  async getXLogData(date: string, startMillis: number, endMillis: number, objHashes: string) {
+  async getXLogData(date: string, startMillis: number, endMillis: number, objHashes: string, options: XLogLoadOptions = {}) {
     const hashList = objHashes.split(",").map(Number);
-    const packs = await this.req(RequestCmd.TRANX_LOAD_TIME_GROUP, {
-      date, stime: startMillis, etime: endMillis, objHash: hashList, max: 500,
-    });
+    // The collector reads XLogs in time order and stops after `max` matches,
+    // so `limit` (elapsed > limit) must be applied there, not after the fact.
+    const tcpParams: Record<string, SValue> = {
+      date, stime: startMillis, etime: endMillis, objHash: hashList, max: options.max ?? 500,
+    };
+    if (options.minElapsedMs && options.minElapsedMs > 0) tcpParams["limit"] = Math.floor(options.minElapsedMs);
+    if (options.reverse) tcpParams["reverse"] = true;
+    const packs = await this.req(RequestCmd.TRANX_LOAD_TIME_GROUP, tcpParams);
     return this.xlogPacksToObjects(packs);
   }
 
