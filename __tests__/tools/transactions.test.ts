@@ -30,7 +30,10 @@ const TEXT_DICT: Record<string, Record<number, string>> = {
   service: { 123: "/api/orders", 456: "/api/users", 502: "com.example.OrderService.process" },
   sql: { 501: "SELECT * FROM orders WHERE id = ?" },
   error: { 789: "NullPointerException" },
-  apicall: { 503: "http://internal-api/service" },
+  apicall: { 503: "http://internal-api/service", 903: "Mono.empty" },
+  method: { 502: "com.example.OrderService.process" },
+  hmsg: { 601: "[driving thread] http-nio-8080-exec-1", 602: "[REDIS]%s: %s" },
+  stackelem: { 701: "java.net.Socket$SocketInputStream.read(Socket.java:1099)" },
 };
 
 vi.mock("../../client/index.js", () => {
@@ -392,6 +395,34 @@ describe("get_transaction_detail handler", () => {
     expect(profile.totalSteps).toBe(0);
     expect(profile.returnedSteps).toBe(0);
     expect((output.warnings as string[]).some(w => w.includes("[profileData]"))).toBe(true);
+  });
+
+  it("renders flat TCP steps of every type with the matching text types", async () => {
+    client.getProfileData.mockResolvedValueOnce([
+      { stepType: "HASHED_MESSAGE", hash: 601, index: 0, start_time: 0, elapsed: -1, value: 0 },
+      { stepType: "METHOD", hash: 502, index: 1, start_time: 3, elapsed: 12, cputime: 0 },
+      { stepType: "SQL", hash: 501, index: 2, start_time: 5, elapsed: 4, param: "42", error: 0 },
+      { stepType: "PARAMETERIZED_MESSAGE", hash: 602, index: 3, start_time: 9, elapsed: 0, level: 1, paramString: "EVALSHA\u0003abc\u0003" },
+      { stepType: "THREAD_CALL_POSSIBLE", hash: 903, index: 4, start_time: 9, txid: 5003, elapsed: 0, threaded: 1 },
+      { stepType: "SOCKET", index: 5, start_time: 10, address: "10.0.0.7", port: 8123, elapsed: 1, error: 0 },
+      { stepType: "DUMP", index: 6, start_time: 3000, stacks: [701, 999], threadName: "http-nio-8080-exec-1", threadState: "RUNNABLE", lockName: "" },
+      { stepType: "UNKNOWN", index: 7, start_time: 3001, rawStepType: 99, unparsedBytes: 12 },
+    ]);
+    const result = await handler({ txid: "tx1" });
+    const output = parseToolOutput(result) as Record<string, unknown>;
+    const steps = (output.profile as Record<string, unknown>).steps as Array<Record<string, unknown>>;
+    const byType = (t: string) => steps.find(s => s.stepType === t)!;
+    expect(byType("HASHED_MESSAGE").text).toBe("[driving thread] http-nio-8080-exec-1");
+    expect(byType("METHOD")).toMatchObject({ name: "com.example.OrderService.process", startTime: 3, elapsed: 12 });
+    expect(byType("SQL")).toMatchObject({ startTime: 5, param: "[masked]" });
+    expect(byType("PARAMETERIZED_MESSAGE").text).toBe("[REDIS]EVALSHA: abc");
+    expect(byType("THREAD_CALL_POSSIBLE")).toMatchObject({ name: "Mono.empty", txid: 5003 });
+    expect(byType("SOCKET").text).toBe("10.0.0.7:8123");
+    expect(byType("DUMP")).toMatchObject({
+      text: "http-nio-8080-exec-1 RUNNABLE",
+      stack: ["java.net.Socket$SocketInputStream.read(Socket.java:1099)", "hash:999"],
+    });
+    expect(byType("UNKNOWN").text).toBe("unparsed step type 99, 12 bytes left");
   });
 
   it("defaults date to today when omitted", async () => {

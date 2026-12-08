@@ -48,7 +48,7 @@ export function finalizeOutput(output: Record<string, unknown>, warnings: string
   return output;
 }
 
-export type TextType = "service" | "sql" | "error" | "apicall" | "desc" | "login" | "ip" | "ua";
+export type TextType = "service" | "sql" | "error" | "apicall" | "desc" | "login" | "ip" | "ua" | "method" | "hmsg" | "stackelem";
 
 export async function resolveHashes(
   ctx: OperationContext,
