@@ -4,7 +4,7 @@ import { client, jsonStringify } from "../client/index.js";
 import { todayYmd } from "../time-utils.js";
 
 export const params = {
-  type: z.enum(["sql", "service", "error", "apicall", "desc", "login", "ip", "ua"]).describe("Text type to look up"),
+  type: z.enum(["sql", "service", "error", "apicall", "desc", "login", "ip", "ua", "method", "hmsg", "stackelem"]).describe("Text type to look up"),
   hashes: z.string().describe("Comma-separated hash IDs (e.g. '1226688262,-407685533')"),
   date: z.string().optional().describe("Date in YYYYMMDD format. Defaults to today."),
 };

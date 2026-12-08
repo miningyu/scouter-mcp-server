@@ -2,7 +2,7 @@ import { ScouterTcpConnection } from "../protocol/tcp-connection.js";
 import { RequestCmd, StepEnum } from "../protocol/constants.js";
 import { DataInputX } from "../protocol/data-input.js";
 import type { Pack, MapPack, XLogPack, AlertPack, ObjectPack } from "../protocol/packs.js";
-import type { SValue } from "../protocol/values.js";
+import { readValue, type SValue } from "../protocol/values.js";
 import { UnsupportedOperationError, type ScouterClient, type ScouterObject } from "./interface.js";
 
 function unsupported(method: string): never {
@@ -302,6 +302,11 @@ export class TcpClient implements ScouterClient {
     }));
   }
 
+  // Decodes a serialized profile (scouter.lang.step.*). Field order follows each
+  // Step class's write() in scouter.common. An unknown step type cannot be
+  // skipped (steps are not length-prefixed), so parsing stops there and an
+  // UNKNOWN marker with the remaining byte count is appended instead of
+  // silently dropping the rest of the profile.
   private parseProfileSteps(profileBlob: Buffer): Record<string, unknown>[] {
     if (!profileBlob || profileBlob.length === 0) return [];
     const din = new DataInputX(profileBlob);
@@ -314,25 +319,33 @@ export class TcpClient implements ScouterClient {
       };
       switch (stepType) {
         case StepEnum.METHOD:
-        case StepEnum.METHOD2:
-          steps.push({ ...base, stepType: "METHOD", hash: din.readDecimal(), elapsed: din.readDecimal(), cputime: din.readDecimal() });
-          if (stepType === StepEnum.METHOD2) din.readText(); // additional
+        case StepEnum.METHOD2: {
+          const step: Record<string, unknown> = { ...base, stepType: "METHOD", hash: din.readDecimal(), elapsed: din.readDecimal(), cputime: din.readDecimal() };
+          if (stepType === StepEnum.METHOD2) step.error = din.readDecimal();
+          steps.push(step);
           break;
+        }
         case StepEnum.SQL:
         case StepEnum.SQL2:
-        case StepEnum.SQL3:
-          steps.push({ ...base, stepType: "SQL", hash: din.readDecimal(), elapsed: din.readDecimal(), cputime: din.readDecimal(), param: din.readText(), error: din.readDecimal() });
-          if (stepType === StepEnum.SQL2 || stepType === StepEnum.SQL3) { din.readByte(); /* xtype */ }
-          if (stepType === StepEnum.SQL3) { din.readDecimal(); /* updated rows */ }
+        case StepEnum.SQL3: {
+          const step: Record<string, unknown> = { ...base, stepType: "SQL", hash: din.readDecimal(), elapsed: din.readDecimal(), cputime: din.readDecimal(), param: din.readText(), error: din.readDecimal() };
+          if (stepType === StepEnum.SQL2 || stepType === StepEnum.SQL3) step.xtype = din.readByte();
+          if (stepType === StepEnum.SQL3) step.updated = din.readDecimal();
+          steps.push(step);
           break;
+        }
         case StepEnum.MESSAGE:
           steps.push({ ...base, stepType: "MESSAGE", mainValue: din.readText() });
           break;
         case StepEnum.HASHED_MESSAGE:
           steps.push({ ...base, stepType: "HASHED_MESSAGE", hash: din.readDecimal(), elapsed: din.readDecimal(), value: din.readDecimal() });
           break;
+        case StepEnum.PARAMETERIZED_MESSAGE:
+          steps.push({ ...base, stepType: "PARAMETERIZED_MESSAGE", hash: din.readDecimal(), elapsed: din.readDecimal(), level: din.readDecimal(), paramString: din.readText() });
+          break;
         case StepEnum.APICALL:
-        case StepEnum.APICALL2: {
+        case StepEnum.APICALL2:
+        case StepEnum.DISPATCH: {
           const txid = din.readDecimal();
           const hash = din.readDecimal();
           const elapsed = din.readDecimal();
@@ -341,11 +354,55 @@ export class TcpClient implements ScouterClient {
           const opt = din.readUnsignedByte();
           let address = "";
           if (opt === 1) address = din.readText();
-          steps.push({ ...base, stepType: "APICALL", txid, hash, elapsed, cputime, error, address });
-          if (stepType === StepEnum.APICALL2) { din.readDecimal(); din.readText(); }
+          const step: Record<string, unknown> = { ...base, stepType: stepType === StepEnum.DISPATCH ? "DISPATCH" : "APICALL", txid, hash, elapsed, cputime, error, address };
+          if (stepType === StepEnum.APICALL2) step.async = din.readByte();
+          steps.push(step);
+          break;
+        }
+        case StepEnum.THREAD_SUBMIT:
+          steps.push({ ...base, stepType: "THREAD_SUBMIT", txid: din.readDecimal(), hash: din.readDecimal(), elapsed: din.readDecimal(), cputime: din.readDecimal(), error: din.readDecimal() });
+          break;
+        case StepEnum.THREAD_CALL_POSSIBLE:
+          steps.push({ ...base, stepType: "THREAD_CALL_POSSIBLE", txid: din.readDecimal(), hash: din.readDecimal(), elapsed: din.readDecimal(), threaded: din.readByte() });
+          break;
+        case StepEnum.SOCKET: {
+          const ip = din.readBlob();
+          const address = ip.length === 4 ? Array.from(ip).join(".") : ip.toString("hex");
+          steps.push({ ...base, stepType: "SOCKET", address, port: din.readDecimal(), elapsed: din.readDecimal(), error: din.readDecimal() });
+          break;
+        }
+        case StepEnum.DUMP: {
+          const n = din.readShort();
+          const stacks: number[] = [];
+          for (let i = 0; i < n; i++) stacks.push(din.readInt());
+          const threadId = din.readLong().toString();
+          const threadName = din.readText();
+          const threadState = din.readText();
+          const lockOwnerId = din.readLong().toString();
+          const lockName = din.readText();
+          const lockOwnerName = din.readText();
+          steps.push({ ...base, stepType: "DUMP", stacks, threadId, threadName, threadState, lockOwnerId, lockName, lockOwnerName });
+          break;
+        }
+        case StepEnum.SPAN:
+        case StepEnum.SPANCALL: {
+          const step: Record<string, unknown> = { ...base, stepType: stepType === StepEnum.SPAN ? "SPAN" : "SPANCALL", hash: din.readDecimal(), elapsed: din.readDecimal(), error: din.readDecimal() };
+          din.readDecimalLong(); // timestamp
+          step.spanType = din.readByte();
+          din.readDecimal(); din.readBlob(); din.readShort(); // local endpoint
+          din.readDecimal(); din.readBlob(); din.readShort(); // remote endpoint
+          din.readBoolean(); din.readBoolean(); // debug, shared
+          readValue(din); readValue(din); readValue(din); // annotation timestamps, annotation values, tags
+          if (stepType === StepEnum.SPANCALL) {
+            step.txid = din.readDecimal();
+            if (din.readUnsignedByte() === 1) step.address = din.readText();
+            step.async = din.readByte();
+          }
+          steps.push(step);
           break;
         }
         default:
+          steps.push({ ...base, stepType: "UNKNOWN", rawStepType: stepType, unparsedBytes: din.available() });
           return steps;
       }
     }
