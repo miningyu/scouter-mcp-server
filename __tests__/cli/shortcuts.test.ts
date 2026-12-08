@@ -88,12 +88,12 @@ describe("transactions search", () => {
     expect(JSON.parse(io.stdoutText()).returned).toBe(1);
   });
 
-  it("passes --service through as a filter", async () => {
+  it("uses partial matching for --service", async () => {
     const searchXLogData = vi.fn().mockResolvedValue([]);
     const client = createMockClient({ searchXLogData } as never);
     const io = captureIo();
     await runCli(["transactions", "search", "--service", "/api/users", "--json"], io, stubDeps({ client }));
-    expect(searchXLogData.mock.calls[0][1].service).toBe("/api/users");
+    expect(searchXLogData.mock.calls[0][1].service).toBe("*/api/users*");
   });
 
   it("defaults --limit to 20, matching the skill's guidance", async () => {
