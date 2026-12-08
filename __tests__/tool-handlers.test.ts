@@ -161,6 +161,12 @@ describe("search_transactions handler", () => {
     expect(options).toEqual({ minElapsedMs: 3000, reverse: true });
   });
 
+  it("should drop records at or below min_elapsed_ms even if the client did not filter them", async () => {
+    const output = parseToolOutput(await handler({ min_elapsed_ms: 1000 }, {})) as Record<string, unknown>;
+    const txs = output.transactions as Array<Record<string, unknown>>;
+    expect(txs.map(t => t.txid)).toEqual(["tx1"]);
+  });
+
   it("should intersect obj_type with obj_hashes", async () => {
     const { client } = await import("../client/index.js");
     const getXLogData = vi.mocked(client.getXLogData);

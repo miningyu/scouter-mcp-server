@@ -111,6 +111,8 @@ async function handler(args: {
       [], warnings, "getXLog"
     );
     readCount = transactions.length;
+    // The collector already applied `limit`; this also covers clients that ignore it (HTTP).
+    if (minElapsed > 0) transactions = transactions.filter(t => Number(t.elapsed) > minElapsed);
   }
 
   const truncated = readCount >= COLLECTOR_READ_CAP;
