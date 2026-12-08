@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { DataOutputX } from "../../protocol/data-output.js";
 import { writeMapPack } from "../../protocol/packs.js";
 import { writeValue } from "../../protocol/values.js";
-import { TcpFlag, PackEnum, StepEnum } from "../../protocol/constants.js";
+import { TcpFlag, PackEnum, StepEnum, RequestCmd } from "../../protocol/constants.js";
 import type { SValue } from "../../protocol/values.js";
 import { UnsupportedOperationError } from "../../client/interface.js";
 
@@ -695,6 +695,24 @@ describe("TcpClient - XLog methods", () => {
         desc: 11,
       },
     ]);
+  });
+
+  it("getXLogData sends max 500 and no limit/reverse by default", async () => {
+    const client = newClient();
+    const req = vi.spyOn(client as unknown as { req: (...a: unknown[]) => Promise<unknown[]> }, "req").mockResolvedValue([]);
+    await client.getXLogData("20260719", 0, 9999, "10,20");
+    expect(req).toHaveBeenCalledWith(RequestCmd.TRANX_LOAD_TIME_GROUP, {
+      date: "20260719", stime: 0, etime: 9999, objHash: [10, 20], max: 500,
+    });
+  });
+
+  it("getXLogData forwards minElapsedMs as the collector limit and reverse", async () => {
+    const client = newClient();
+    const req = vi.spyOn(client as unknown as { req: (...a: unknown[]) => Promise<unknown[]> }, "req").mockResolvedValue([]);
+    await client.getXLogData("20260719", 0, 9999, "10", { minElapsedMs: 3000.7, reverse: true, max: 100 });
+    expect(req).toHaveBeenCalledWith(RequestCmd.TRANX_LOAD_TIME_GROUP, {
+      date: "20260719", stime: 0, etime: 9999, objHash: [10], max: 100, limit: 3000, reverse: true,
+    });
   });
 
   it("searchXLogData forwards optional filter params and defaults time range", async () => {
