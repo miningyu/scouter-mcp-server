@@ -66,7 +66,7 @@ async function execute(ctx: OperationContext, args: {
   if (args.obj_type) {
     const objects = await ctx.client.getObjects();
     const isToday = date === todayYmd();
-    const ofType = objects.filter(o => o.objType === args.obj_type && (!isToday || o.alive)).map(o => o.objHash);
+    const ofType = objects.filter(o => o.objType === args.obj_type && (!isToday || o.alive)).map(o => Number(o.objHash));
     targetHashes = explicit ? ofType.filter(h => explicit.includes(h)) : ofType;
     if (targetHashes.length === 0) warnings.push(`No ${isToday ? "alive " : ""}objects of type '${args.obj_type}'${explicit ? " among obj_hashes" : ""}`);
   } else if (explicit) {

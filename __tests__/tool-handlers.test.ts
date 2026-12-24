@@ -175,6 +175,19 @@ describe("search_transactions handler", () => {
     expect(getXLogData.mock.calls[0][3]).toBe("2");
   });
 
+  it.each([undefined, "1"])("matches HTTP string hashes for obj_type and service with obj_hashes=%s", async (obj_hashes) => {
+    const { client } = await import("../client/index.js");
+    vi.mocked(client.getObjects).mockResolvedValueOnce([
+      { objType: "tomcat", objHash: "1" as unknown as number, objFamily: "javaee", objName: "/app", address: "127.0.0.1", alive: true },
+    ]);
+    vi.mocked(client.searchXLogData).mockResolvedValueOnce([
+      { txid: "match", elapsed: 500, service: 123, objHash: "1" },
+      { txid: "other", elapsed: 500, service: 123, objHash: "2" },
+    ]);
+    const output = parseToolOutput(await handler({ obj_type: "tomcat", obj_hashes, service: "low" }, {}));
+    expect(output).toMatchObject({ transactions: [{ txid: "match" }] });
+  });
+
   it("should warn and return nothing for an unknown obj_type", async () => {
     const { client } = await import("../client/index.js");
     const getXLogData = vi.mocked(client.getXLogData);
