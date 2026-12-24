@@ -65,6 +65,14 @@ describe("diagnose", () => {
 });
 
 describe("transactions search", () => {
+  it("prints the service path returned by HTTP", async () => {
+    const tx = { txid: "tx1", service: "/api/orders", elapsed: "250" };
+    const client = createMockClient({ getXLogData: vi.fn().mockResolvedValue([tx]) });
+    const io = captureIo();
+    expect(await runCli(["transactions", "search"], io, stubDeps({ client }))).toBe(EXIT_OK);
+    expect(io.stdoutText()).toContain("/api/orders");
+  });
+
   it("passes the time window to search_transactions", async () => {
     const getXLogData = vi.fn().mockResolvedValue([]);
     const client = createMockClient({ getXLogData } as never);
@@ -119,6 +127,14 @@ describe("transactions search", () => {
 });
 
 describe("transactions get", () => {
+  it("prints the service path returned by HTTP", async () => {
+    const tx = { txid: "tx1", service: "/api/orders", elapsed: "250" };
+    const client = createMockClient({ getXLogDetail: vi.fn().mockResolvedValue(tx) });
+    const io = captureIo();
+    expect(await runCli(["transactions", "get", "tx1"], io, stubDeps({ client }))).toBe(EXIT_OK);
+    expect(io.stdoutText()).toContain("/api/orders");
+  });
+
   it("looks up the transaction by id", async () => {
     const getXLogDetail = vi.fn().mockResolvedValue({ txid: "tx1", elapsed: 5000, service: 123 });
     const client = createMockClient({ getXLogDetail, getProfileData: vi.fn().mockResolvedValue([]) } as never);

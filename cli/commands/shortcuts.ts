@@ -94,6 +94,11 @@ export function diagnoseCommand(argv: string[], io: CliIo, deps: CliDependencies
   });
 }
 
+function transactionServiceName(tx: Record<string, unknown>) {
+  // TCP resolves a numeric hash, while HTTP can return the path directly.
+  return tx.serviceName ?? (typeof tx.service === "string" ? tx.service : undefined);
+}
+
 function transactionsSearch(argv: string[], io: CliIo, deps: CliDependencies): Promise<number> {
   const args = parseArgs(argv, {
     ...COMMON_OPTIONS,
@@ -120,7 +125,7 @@ function transactionsSearch(argv: string[], io: CliIo, deps: CliDependencies): P
       `elapsed     avg ${result.statistics.avgElapsed}ms, p90 ${result.statistics.p90Elapsed}ms, max ${result.statistics.maxElapsed}ms`,
       "",
       ...result.transactions.slice(0, 10).map((t: Record<string, unknown>) =>
-        `  ${String(t.elapsed).padStart(7)}ms  ${t.txid}  ${t.serviceName ?? ""}${t.errorMessage ? `  ! ${t.errorMessage}` : ""}`),
+        `  ${String(t.elapsed).padStart(7)}ms  ${t.txid}  ${transactionServiceName(t) ?? ""}${t.errorMessage ? `  ! ${t.errorMessage}` : ""}`),
       "",
       "Inspect one with: scouter-mcp-server transactions get <txid> --json",
     ];
@@ -147,7 +152,7 @@ function transactionsGet(argv: string[], io: CliIo, deps: CliDependencies): Prom
     const profile = result.profile ?? {};
     const lines = [
       `txid        ${txid}`,
-      `service     ${tx.serviceName ?? "(unknown)"}`,
+      `service     ${transactionServiceName(tx) ?? "(unknown)"}`,
       `elapsed     ${tx.elapsed ?? "?"}ms`,
       ...(tx.errorMessage ? [`error       ${tx.errorMessage}`] : []),
       `steps       ${profile.returnedSteps ?? 0} of ${profile.totalSteps ?? 0}`,
