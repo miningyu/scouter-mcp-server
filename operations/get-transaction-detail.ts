@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineOperation, type OperationContext } from "./definition.js";
 import { catchWarn } from "../client/index.js";
 import { todayYmd } from "../time-utils.js";
-import { resolveHashes, resolveOrHash, bindSqlParams, compactXLog, isMaskPiiEnabled } from "./shared-utils.js";
+import { resolveHashes, resolveOrHash, bindSqlParams, compactXLog, isMaskPiiEnabled, maskProfilePii } from "./shared-utils.js";
 
 const inputShape = {
   txid: z.string().describe("Transaction ID (from search_transactions or list_active_services)"),
@@ -50,7 +50,7 @@ async function execute(ctx: OperationContext, { txid, date, max_steps }: { txid:
     catchWarn(ctx.client.getProfileData(d, txid) as Promise<ProfileStep[]>, [], warnings, "profileData"),
   ]);
 
-  const steps = profileSteps as ProfileStep[];
+  const steps = maskProfilePii(profileSteps) as ProfileStep[];
   const tx = transaction as Record<string, unknown> | null;
 
   const serviceHash = Number(tx?.service) || 0;
@@ -86,16 +86,13 @@ async function execute(ctx: OperationContext, { txid, date, max_steps }: { txid:
     errorMessage: errorHash ? resolveOrHash(errorHash, errorMap) : undefined,
   }) : null;
 
-  const maskPii = isMaskPiiEnabled();
-
   const flattenStep = (s: ProfileStep): Record<string, unknown> => {
     const inner = s.step && typeof s.step === "object" ? s.step as Record<string, unknown> : {};
     const stepTypeName = String(inner.stepTypeName ?? s.stepType ?? "");
     // HTTP mode nests step fields under `step`; TCP mode returns them flat.
     const field = (k: string) => inner[k] ?? s[k];
     const elapsed = Number(field("elapsed") ?? 0);
-    const rawParam = field("param") as string | undefined;
-    const param = maskPii ? (rawParam !== undefined ? "[masked]" : undefined) : rawParam;
+    const param = field("param") as string | undefined;
     const result: Record<string, unknown> = {
       stepType: stepTypeName,
       mainValue: s.mainValue,
@@ -122,7 +119,7 @@ async function execute(ctx: OperationContext, { txid, date, max_steps }: { txid:
       case "APICALL": return { ...flat, name: resolveOrHash(hash, apicallMap) };
       case "HASHED_MESSAGE": return { ...flat, text: resolveOrHash(hash, hashedMsgMap) };
       case "PARAMETERIZED_MESSAGE":
-        return { ...flat, text: formatParameterizedMessage(resolveOrHash(hash, hashedMsgMap), String(s.paramString ?? "")) };
+        return { ...flat, text: isMaskPiiEnabled() ? "[masked]" : formatParameterizedMessage(resolveOrHash(hash, hashedMsgMap), String(s.paramString ?? "")) };
       case "DISPATCH": case "THREAD_SUBMIT": case "THREAD_CALL_POSSIBLE":
         return { ...flat, name: resolveOrHash(hash, apicallMap) };
       case "SOCKET": return { ...flat, text: `${s.address}:${s.port}` };

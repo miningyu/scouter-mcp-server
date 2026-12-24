@@ -308,6 +308,15 @@ describe("get_raw_profile handler", () => {
     expect(output.piiMasked).toBeUndefined();
   });
 
+  it("masks raw message arguments and socket addresses", async () => {
+    client.getRawProfile.mockResolvedValueOnce([
+      { stepType: "PARAMETERIZED_MESSAGE", paramString: "private-value" },
+      { stepType: "SOCKET", address: "192.0.2.1" },
+    ]);
+    const result = await handler({ date: "20260719", txid: "tx1" });
+    expect(JSON.stringify(result)).not.toMatch(/private-value|192\.0\.2\.1/);
+  });
+
   it("handles null profile (warning path) without masking crash", async () => {
     client.getRawProfile.mockRejectedValueOnce(new Error("timeout"));
     const result = await handler({ date: "20260719", txid: "tx1" });
@@ -397,7 +406,10 @@ describe("get_transaction_detail handler", () => {
     expect((output.warnings as string[]).some(w => w.includes("[profileData]"))).toBe(true);
   });
 
-  it("renders flat TCP steps of every type with the matching text types", async () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([true, false])("renders flat TCP steps with masking=%s", async (mask) => {
+    vi.stubEnv("SCOUTER_MASK_PII", String(mask));
     client.getProfileData.mockResolvedValueOnce([
       { stepType: "HASHED_MESSAGE", hash: 601, index: 0, start_time: 0, elapsed: -1, value: 0 },
       { stepType: "METHOD", hash: 502, index: 1, start_time: 3, elapsed: 12, cputime: 0 },
@@ -414,10 +426,11 @@ describe("get_transaction_detail handler", () => {
     const byType = (t: string) => steps.find(s => s.stepType === t)!;
     expect(byType("HASHED_MESSAGE").text).toBe("[driving thread] http-nio-8080-exec-1");
     expect(byType("METHOD")).toMatchObject({ name: "com.example.OrderService.process", startTime: 3, elapsed: 12 });
-    expect(byType("SQL")).toMatchObject({ startTime: 5, param: "[masked]" });
-    expect(byType("PARAMETERIZED_MESSAGE").text).toBe("[REDIS]EVALSHA: abc");
+    expect(byType("SQL")).toMatchObject({ startTime: 5, param: mask ? "[masked]" : "42" });
+    expect(byType("PARAMETERIZED_MESSAGE").text).toBe(mask ? "[masked]" : "[REDIS]EVALSHA: abc");
     expect(byType("THREAD_CALL_POSSIBLE")).toMatchObject({ name: "Mono.empty", txid: 5003 });
-    expect(byType("SOCKET").text).toBe("10.0.0.7:8123");
+    expect(byType("SOCKET").text).toBe(mask ? "[masked]:8123" : "10.0.0.7:8123");
+    if (mask) expect(JSON.stringify(steps)).not.toMatch(/EVALSHA|10\.0\.0\.7/);
     expect(byType("DUMP")).toMatchObject({
       text: "http-nio-8080-exec-1 RUNNABLE",
       stack: ["java.net.Socket$SocketInputStream.read(Socket.java:1099)", "hash:999"],
@@ -483,6 +496,17 @@ describe("get_distributed_trace handler", () => {
     expect(client.getProfileData).toHaveBeenCalledTimes(2);
     const profiles = output.profiles as Record<string, unknown>;
     expect(Object.keys(profiles)).toEqual(expect.arrayContaining(["txA", "txB"]));
+  });
+
+  it("masks nested HTTP profile fields and rendered messages in traces", async () => {
+    client.getProfileData.mockResolvedValueOnce([
+      { step: { stepTypeName: "SQL3", param: "private-bind" } },
+      { mainValue: "private-message", step: { stepTypeName: "PARAMETERIZED_MESSAGE", paramString: "private-arg" } },
+      { mainValue: "private-host", step: { stepTypeName: "SOCKET", address: "private-address" } },
+    ]);
+    const result = await handler({ gxid: "gx1", include_profiles: true });
+    expect(JSON.stringify(result)).not.toContain("private-");
+    expect(JSON.stringify(result)).toContain("[masked]");
   });
 
   it("include_profiles=true with empty transactions never fetches profiles", async () => {
