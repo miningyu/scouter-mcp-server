@@ -2,7 +2,7 @@ import { z } from "zod";
 import { defineOperation, type OperationContext } from "./definition.js";
 import { catchWarn } from "../client/index.js";
 import { todayYmd } from "../time-utils.js";
-import { resolveHashes, resolveOrHash, compactXLog, isMaskPiiEnabled } from "./shared-utils.js";
+import { resolveHashes, resolveOrHash, compactXLog, isMaskPiiEnabled, maskProfilePii } from "./shared-utils.js";
 
 const inputShape = {
   gxid: z.string().optional().describe("Global transaction ID for distributed trace lookup"),
@@ -64,7 +64,7 @@ async function execute(ctx: OperationContext, args: { gxid?: string; txids?: str
           ctx.client.getProfileData(date, txid),
           null, warnings, `profile(${txid})`
         );
-        return { txid, profile };
+        return { txid, profile: maskProfilePii(profile) };
       })
     );
     profiles = Object.fromEntries(profileResults.map(r => [r.txid, r.profile]));

@@ -235,6 +235,27 @@ export function maskXLogPii<T extends Record<string, unknown>>(entry: T): T {
   return masked as T;
 }
 
+// TCP steps are flat. HTTP may also include a nested step and a rendered mainValue.
+export function maskProfilePii(profile: unknown): unknown {
+  if (!isMaskPiiEnabled() || !Array.isArray(profile)) return profile;
+  return profile.map(entry => {
+    if (!entry || typeof entry !== "object") return entry;
+    const outer = { ...entry };
+    const inner = entry.step && typeof entry.step === "object" ? { ...entry.step } : undefined;
+    if (inner) outer.step = inner;
+    const type = inner?.stepTypeName ?? outer.stepTypeName ?? outer.stepType;
+    const hideMessage = type === "PARAMETERIZED_MESSAGE" || type === "SOCKET"
+      || outer.paramString != null || inner?.paramString != null;
+    for (const fields of inner ? [outer, inner] : [outer]) {
+      for (const key of ["param", "paramString", "address", "ip"]) {
+        if (fields[key] != null) fields[key] = "[masked]";
+      }
+      if (hideMessage && fields.mainValue != null) fields.mainValue = "[masked]";
+    }
+    return outer;
+  });
+}
+
 export function maskRawResult(result: unknown): unknown {
   if (Array.isArray(result)) return result.map(item =>
     item !== null && typeof item === "object" ? maskXLogPii(item as Record<string, unknown>) : item

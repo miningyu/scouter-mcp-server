@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { defineOperation, type OperationContext } from "./definition.js";
 import { catchWarn } from "../client/index.js";
-import { isMaskPiiEnabled } from "./shared-utils.js";
+import { isMaskPiiEnabled, maskProfilePii } from "./shared-utils.js";
 
 const inputShape = {
   date: z.string().describe("Date in YYYYMMDD format"),
@@ -25,15 +25,10 @@ async function execute(ctx: OperationContext, args: { date: string; txid: string
     null, warnings, "rawProfile",
   );
 
-  const maskedProfile = isMaskPiiEnabled() && Array.isArray(profile)
-    ? profile.map((step: Record<string, unknown>) =>
-        step.param !== undefined ? { ...step, param: "[masked]" } : step)
-    : profile;
-
   const output: Record<string, unknown> = {
     date: args.date,
     txid: args.txid,
-    profile: maskedProfile,
+    profile: maskProfilePii(profile),
   };
   if (warnings.length > 0) output.warnings = warnings;
   if (isMaskPiiEnabled()) output.piiMasked = "Fields marked [masked] contain data that is hidden by SCOUTER_MASK_PII. Disable this env var to see actual values.";
