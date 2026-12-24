@@ -5,7 +5,7 @@ import { registerAllTools } from "../tools/index.js";
 export function createServer(): { server: McpServer; cleanup: () => void } {
   const server = new McpServer({
     name: "scouter-apm",
-    version: "1.0.0",
+    version: "1.1.0",
   });
 
   registerAllTools(server);
