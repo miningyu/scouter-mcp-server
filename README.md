@@ -434,7 +434,7 @@ Text hash resolution uses `GET_TEXT_100` command with per-date caching.
 
 ## Requirements
 
-- Node.js >= 18
+- Node.js >= 18.14.1 at runtime. Use the latest Node.js 22.x or 24.x for development and tests.
 - Scouter Collector >= 2.x with webapp enabled (for HTTP mode)
 
 ## License
