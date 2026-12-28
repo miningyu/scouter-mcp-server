@@ -11,7 +11,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [20.x, 22.x]
+        include:
+          - node-version: 22.x
+            runtime: "18.14.1"
+          - node-version: 24.x
+            runtime: "20.x"
 
     steps:
       - uses: actions/checkout@v7
@@ -26,3 +30,31 @@ jobs:
       - run: npm run build
 
       - run: npm run test:coverage
+
+      - name: Install only runtime dependencies
+        run: npm ci --omit=dev --ignore-scripts
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.runtime }}
+
+      - name: Check CLI and MCP on Node.js ${{ matrix.runtime }}
+        run: |
+          node dist/index.js --help
+          node --input-type=module <<'JS'
+          import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+          import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+          const client = new Client({ name: "runtime-check", version: "1.0.0" });
+          try {
+            await client.connect(new StdioClientTransport({
+              command: process.execPath,
+              args: ["dist/index.js"],
+            }));
+            const { tools } = await client.listTools();
+            if (!tools.length) throw new Error("No MCP tools registered");
+            console.log(`Node ${process.version}: ${tools.length} MCP tools`);
+          } finally {
+            await client.close();
+          }
+          JS
